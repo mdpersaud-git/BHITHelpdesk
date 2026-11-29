@@ -1253,8 +1253,12 @@ def hd3():
             "item/Conversation": f"@if(empty(coalesce({t('Conversation')},'')),outputs('CreatedLine'),{t('Conversation')})",
             # Baseline for HD4's Became_high_sp/HD31: a ticket created High already has its alert (below, via
             # Tell_IT_new_ticket) so HighAlertedAt is stamped now too, and LastNotifiedPriority matches the
-            # created value - HD4's very first run (which always follows ticket creation) then correctly sees
-            # no change and skips Became_high_sp, leaving HD3 as the sole alert for "created High."
+            # created value - read by HD31 and by HD4's runs on later edits. HD4's own very-first run (same
+            # creation event HD3 reacts to) does NOT rely on this stamp to skip Became_high_sp - triggerOutputs()
+            # is a snapshot taken at the trigger event, before this PatchItem (a separate flow run) completes, so
+            # HD4's first run never actually sees this value; it skips via the Created==Modified guard instead
+            # (see Became_high_sp's own comment). This stamp exists purely as the baseline later runs compare
+            # against, not as a signal HD4's first run reads.
             "item/LastNotifiedPriority": f"@coalesce({t('Priority/Value')},'Medium')",
             "item/HighAlertedAt": f"@if(equals(coalesce({t('Priority/Value')},'Medium'),'High'),utcNow('yyyy-MM-ddTHH:mm:ssZ'),null)"})),
     ])
@@ -1635,11 +1639,18 @@ def hd4():
         # Added 2026-11-29: fires once, the moment this ticket's Priority becomes High - by any means, since
         # HD4's trigger reacts to a SharePoint change regardless of who/what made it (a plain list edit, or
         # HD9's Edit-card PatchItem, which deliberately does NOT alert on its own - see HD9's Case_edit comment).
-        # Guarded on LastNotifiedStatus already being non-empty so this never fires on HD4's own very-first
-        # (ticket-creation) run - HD3 already owns the "created as High" alert, and LastNotifiedStatus/
-        # LastNotifiedPriority are both still empty on that first run for every ticket, high-priority or not.
+        # Guarded on Created != Modified so this never fires on HD4's own very-first (ticket-creation) run -
+        # HD3 already owns the "created as High" alert. NOT guarded on LastNotifiedStatus/LastNotifiedPriority
+        # emptiness (an EARLIER version of this guard was, and was wrong): confirmed live 2026-11-29 that
+        # LastNotifiedStatus has a SharePoint column DefaultValue of "Open", so it is NEVER actually empty, not
+        # even on a brand-new item - that guard let this fire a second time alongside HD3's own alert on every
+        # single High-priority ticket creation. Also, triggerOutputs() is a snapshot of the item AT the trigger
+        # event, so even LastNotifiedPriority can't distinguish "first run" this way: HD3's own stamp of it
+        # happens in a separate, unrelated flow run and HD4's trigger body never sees it. Created/Modified are
+        # the one pair SharePoint itself sets identically at creation and never again, so comparing them is the
+        # only reliable "was this trigger fired by creation" signal available with no extra stored state.
         ("Became_high_sp", {**cond(
-            f"@and(not(empty(coalesce({t('LastNotifiedStatus')},''))),equals(coalesce({t('Priority/Value')},'Medium'),'High'),"
+            f"@and(not(equals({t('Created')},{t('Modified')})),equals(coalesce({t('Priority/Value')},'Medium'),'High'),"
             f"not(equals(coalesce({t('LastNotifiedPriority')},''),'High')))",
             {**team_msgs("SPUrgent_msg",
                 f"<p><b>IT-@{{{ID}}} changed to High priority</b> — @{{{t('Title')}}}</p>"
@@ -1683,7 +1694,7 @@ def hd4():
             # Became_high_sp's own condition exactly so the stamp and the alert never disagree about which run
             # was "the" transition into High.
             "item/LastNotifiedPriority": f"@coalesce({t('Priority/Value')},'Medium')",
-            "item/HighAlertedAt": (f"@if(and(not(empty(coalesce({t('LastNotifiedStatus')},''))),"
+            "item/HighAlertedAt": (f"@if(and(not(equals({t('Created')},{t('Modified')})),"
                 f"equals(coalesce({t('Priority/Value')},'Medium'),'High'),not(equals(coalesce({t('LastNotifiedPriority')},''),'High'))),"
                 f"utcNow('yyyy-MM-ddTHH:mm:ssZ'),{t('HighAlertedAt')})"),
             # ResolvedOn is also stamped when a ticket goes straight to Closed (Quick close) so it counts as resolved
