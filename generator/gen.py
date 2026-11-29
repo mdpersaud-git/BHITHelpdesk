@@ -463,14 +463,20 @@ def self_check(prefix, scoped, subject, intro, ticket_ref, extra=None, after=Non
 
 def support_msg(prefix, to, html, urgent=False):
     """Message a requester 1:1 from the IT Support account (connection shared_teams_1).
-    Returns {name: action} for a branch, or use .items() in a seq list. urgent=True sets the
-    Teams message's Importance to Urgent (red banner, repeat notification every 2 min for 20 min) -
-    added 2026-11-29 for the High-priority ticket alert; unverified until the next live/import test,
-    per CLAUDE.md's "verify, don't trust the note" rule - see docs/IT-Tech-Guide.md."""
+    Returns {name: action} for a branch, or use .items() in a seq list. urgent=True was meant to set
+    the Teams message's own Importance to Urgent (red banner, repeat notification every 2 min for
+    20 min) for the High-priority ticket alert - confirmed DEAD on the first live import attempt
+    2026-11-29: 'PostMessageToConversation' on this connection/operation has no 'body/importance'
+    parameter at all (import fails with WorkflowOperationParametersExtraParameter / "The API
+    operation does not contain a definition for parameter 'body/importance'"), so this connector
+    action can't set native Teams message importance - that capability doesn't exist here, full stop.
+    urgent=True instead prepends a bold red banner line into the message body itself, which is the
+    only way left to make the ping visually stand out; the actual escalation now rides entirely on
+    HD31's repeating re-ping and the "URGENT —" email subject, not on any Teams-native flag."""
+    if urgent:
+        html = ('<p style="color:#c00;font-weight:bold;font-size:14px">&#128680; URGENT</p>' + html)
     msg_params = {"poster": "User", "location": "Group chat",
                   "body/recipient": f"@body('{prefix}_open_chat')?['id']", "body/messageBody": html}
-    if urgent:
-        msg_params["body/importance"] = "urgent"
     return seq([
         (f"{prefix}_open_chat", op("shared_teams_1", "CreateChat", {"item/members": to})),
         (prefix, op("shared_teams_1", "PostMessageToConversation", msg_params)),
@@ -1272,9 +1278,11 @@ def hd3():
                 f"<p>From: @{{outputs('ReqEmail')}} &nbsp;·&nbsp; Priority: @{{coalesce({t('Priority/Value')},'Medium')}}"
                 f" &nbsp;·&nbsp; Category: @{{coalesce({t('Category/Value')},'')}}</p>"
                 f"<p>{link(ID)}</p>")
-    # High-priority tickets (added 2026-11-29): the 1:1 Teams ping above is marked Urgent (urgent=True), and
-    # an email goes to both techs (not just first-line support - HIGH_PRIORITY_EMAIL_TO), cc'ing Martin, with
-    # "URGENT" called out in the subject so it's unmissable in an inbox even without an Importance icon.
+    # High-priority tickets (added 2026-11-29): the 1:1 Teams ping above gets a bold red "URGENT" banner
+    # line (urgent=True - see support_msg's docstring: Teams' own Importance flag isn't available on this
+    # connector action, confirmed by a failed live import), and an email goes to both techs (not just
+    # first-line support - HIGH_PRIORITY_EMAIL_TO), cc'ing Martin, with "URGENT" called out in the subject
+    # so it's unmissable in an inbox even without an Importance icon.
     high_priority_actions = team_msgs("NewTicket_msg", new_ping, NEW_TICKET_PING_TEAM, urgent=True)
     high_priority_actions["Urgent_email"] = mail(
         HIGH_PRIORITY_EMAIL_TO, f"URGENT — New High priority ticket IT-@{{{ID}}}: @{{{t('Title')}}}",
