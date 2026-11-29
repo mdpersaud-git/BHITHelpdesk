@@ -53,13 +53,23 @@ ME = "mpersaud@branthaven.com"
 TECH1 = "tsiddiqui@branthaven.com"   # Talal Siddiqui
 TECH2 = "jelkadi@branthaven.com"     # Joseph El-Kadi, first-line support
 UNASSIGNED_PING_TEAM = [ME, TECH2]   # 5-hour unassigned-ticket ping: Martin + first-line support only
-NEW_TICKET_PING_TEAM = [ME, TECH2]   # 1:1 Teams message the moment a ticket is created (HD3)
+# 1:1 Teams message the moment a ticket is created High priority (HD3), and the same alert when a ticket's
+# priority becomes High any other way (HD4's Became_high_sp - see that comment). Talal added 2026-11-29,
+# per Martin, alongside the repeating high-priority ping (HD31) - previously Martin+Joseph only.
+NEW_TICKET_PING_TEAM = [ME, TECH1, TECH2]
 TECHS = [(ME, "Martin Persaud"), (TECH1, "Talal Siddiqui"), (TECH2, "Joseph El-Kadi")]   # "Edit ticket" card choices
-# High-priority alert (added 2026-11-29): fires on a ticket created as High (HD3) or edited to High via the
-# Teams "Edit ticket" card (HD9's Case_edit). Email goes wider than the Teams ping - both techs, not just
-# first-line support - since this is urgent enough that whoever's free should be able to jump on it.
+# High-priority alert (added 2026-11-29): fires once, the moment a ticket's Priority becomes High - whether
+# that's at creation (HD3) or on any later edit, by any means, including a plain SharePoint list edit (HD4's
+# Became_high_sp - see that comment for why this lives in HD4 and not HD9's Edit card handler, matching how
+# HD4 already owns tech-reassignment notifications regardless of what triggered the AssignedTo change).
+# Email goes to both techs (not just first-line support) cc Martin - see HIGH_PRIORITY_EMAIL_TO/_CC below.
+# HD31 repeats the Teams ping (not the email) on an unassigned High ticket - first at HighAlertedAt+10min,
+# then every 30 min after that - until a tech is assigned. See HD31's own docstring for the full mechanism
+# and the three new Tickets columns (LastNotifiedPriority/HighAlertedAt/LastHighPing) this all depends on.
 HIGH_PRIORITY_EMAIL_TO = f"{TECH1};{TECH2}"   # Talal, Joseph
 HIGH_PRIORITY_EMAIL_CC = ME                   # Martin, cc'd rather than To - he gets the Teams ping directly
+HIGH_PING_FIRST_MIN = 10    # first repeat ping this many minutes after the initial alert (HighAlertedAt)
+HIGH_PING_REPEAT_MIN = 30   # every repeat after that is this many minutes apart (from LastHighPing)
 PRIORITIES = ["High", "Medium", "Low"]
 CATEGORIES = ["Access Request", "Application", "Bookings", "BuilderGo/OnLocation Warranty", "Email", "Horizon", "InFormXL",
               "Landline", "Laptop / Desktop", "Mobile (iPad / Cell)", "Mouse / Keyboard / Monitor", "New User Setup", "NewStar",
@@ -1234,7 +1244,13 @@ def hd3():
             "item/RequesterEmail": "@outputs('ReqEmail')",
             "item/PlannerTaskId": "@body('Create_a_task')?['id']",
             "item/ChannelMessageId": "@body('Post_to_Help_Desk_channel')?['id']",
-            "item/Conversation": f"@if(empty(coalesce({t('Conversation')},'')),outputs('CreatedLine'),{t('Conversation')})"})),
+            "item/Conversation": f"@if(empty(coalesce({t('Conversation')},'')),outputs('CreatedLine'),{t('Conversation')})",
+            # Baseline for HD4's Became_high_sp/HD31: a ticket created High already has its alert (below, via
+            # Tell_IT_new_ticket) so HighAlertedAt is stamped now too, and LastNotifiedPriority matches the
+            # created value - HD4's very first run (which always follows ticket creation) then correctly sees
+            # no change and skips Became_high_sp, leaving HD3 as the sole alert for "created High."
+            "item/LastNotifiedPriority": f"@coalesce({t('Priority/Value')},'Medium')",
+            "item/HighAlertedAt": f"@if(equals(coalesce({t('Priority/Value')},'Medium'),'High'),utcNow('yyyy-MM-ddTHH:mm:ssZ'),null)"})),
     ])
     # The requester's confirmation must not depend on Planner or the channel: the Planner steps sit in their own
     # scope, after the confirmation, and everything after them runs whether they worked or not.
@@ -1608,6 +1624,23 @@ def hd4():
                                    "runAfter": ra("Part_A_note_for_user", status=ALL)}),
         ("Part_D_internal_note", {**cond(f"@{internal_changed}", partD),
                                   "runAfter": ra("Part_C_status_changed", status=ALL)}),
+        # Added 2026-11-29: fires once, the moment this ticket's Priority becomes High - by any means, since
+        # HD4's trigger reacts to a SharePoint change regardless of who/what made it (a plain list edit, or
+        # HD9's Edit-card PatchItem, which deliberately does NOT alert on its own - see HD9's Case_edit comment).
+        # Guarded on LastNotifiedStatus already being non-empty so this never fires on HD4's own very-first
+        # (ticket-creation) run - HD3 already owns the "created as High" alert, and LastNotifiedStatus/
+        # LastNotifiedPriority are both still empty on that first run for every ticket, high-priority or not.
+        ("Became_high_sp", {**cond(
+            f"@and(not(empty(coalesce({t('LastNotifiedStatus')},''))),equals(coalesce({t('Priority/Value')},'Medium'),'High'),"
+            f"not(equals(coalesce({t('LastNotifiedPriority')},''),'High')))",
+            {**team_msgs("SPUrgent_msg",
+                f"<p><b>IT-@{{{ID}}} changed to High priority</b> — @{{{t('Title')}}}</p>"
+                f"<p>Changed by @{{{who}}}</p><p>{lnk}</p>", NEW_TICKET_PING_TEAM, urgent=True),
+              "Urgent_email_sp": mail(HIGH_PRIORITY_EMAIL_TO,
+                f"URGENT — IT-@{{{ID}}} changed to High priority: @{{{t('Title')}}}",
+                f"<p><b>IT-@{{{ID}}} changed to High priority</b> — @{{{t('Title')}}}</p>"
+                f"<p>Changed by @{{{who}}}</p><p>{lnk}</p>", cc=HIGH_PRIORITY_EMAIL_CC, importance="High")}),
+          "runAfter": ra("Part_D_internal_note", status=ALL)}),
         # Keep the Planner task's own Notes in sync with the ticket: a note added, a status change, and the
         # resolution text on Resolved/Closed (StatusLine already folds "· Resolution: ..." into the conversation
         # line, so it shows up here too) all land in the task without anyone opening SharePoint. Rebuilt in full
@@ -1622,7 +1655,7 @@ def hd4():
                     # when this run touched neither a note nor a status (e.g. just an attachment added), which can be empty
                     f"string({ID}),decodeUriComponent('%0A%0A'),substring(concat(variables('varConversation'),' '),0,"
                     f"min(length(variables('varConversation')),1800)))"})}),
-            "runAfter": ra("Part_D_internal_note", status=ALL)}),
+            "runAfter": ra("Became_high_sp", status=ALL)}),
         # ticks between the SLA start (7am rule) and the first response; 0 when there is no first response yet
         ("ResponseTicks", {**compose(f"@if(empty(variables('varFirstResponse')),0,sub(ticks(variables('varFirstResponse')),{sla_start_ticks(t('Created'))}))"),
                            "runAfter": ra("Sync_task_notes", status=ALL)}),
@@ -1636,6 +1669,15 @@ def hd4():
             "item/Conversation": "@variables('varConversation')",
             "item/FirstResponseOn": "@if(empty(variables('varFirstResponse')),null,variables('varFirstResponse'))",
             "item/NotifiedAttachments0": f"@if({files_shown},join(body('AllFileNames'),'|'),coalesce({t('NotifiedAttachments0')},''))",
+            # LastNotifiedPriority/HighAlertedAt back Became_high_sp above and HD31's repeating ping. Stamped
+            # every run (not just when High) so the baseline is always in sync for the next run's comparison -
+            # same "stamp every time, compare next time" shape as LastNotifiedStatus/LastNotifiedTech. Mirrors
+            # Became_high_sp's own condition exactly so the stamp and the alert never disagree about which run
+            # was "the" transition into High.
+            "item/LastNotifiedPriority": f"@coalesce({t('Priority/Value')},'Medium')",
+            "item/HighAlertedAt": (f"@if(and(not(empty(coalesce({t('LastNotifiedStatus')},''))),"
+                f"equals(coalesce({t('Priority/Value')},'Medium'),'High'),not(equals(coalesce({t('LastNotifiedPriority')},''),'High'))),"
+                f"utcNow('yyyy-MM-ddTHH:mm:ssZ'),{t('HighAlertedAt')})"),
             # ResolvedOn is also stamped when a ticket goes straight to Closed (Quick close) so it counts as resolved
             "item/ResolvedOn": f"@if(and(empty({t('ResolvedOn')}),not(equals({V},coalesce({t('LastNotifiedStatus')},''))),contains({arr([S_RES, S_CLOSED])},{V})),utcNow(),{t('ResolvedOn')})",
             "item/ClosedOn": f"@if(and(not(equals({V},coalesce({t('LastNotifiedStatus')},''))),equals({V},'{S_CLOSED}')),utcNow(),{t('ClosedOn')})",
@@ -1656,7 +1698,7 @@ def hd4():
             "runAfter": ra("Update_item", status=("Succeeded", "Failed"))}),
     ])
     # Monitoring: did every requester/tech notification for this update go out?
-    actions.update(self_check("Health", ["Close_guard", "Part_B_tech_assigned", "Part_A_note_for_user", "Part_C_status_changed", "Part_D_internal_note"],
+    actions.update(self_check("Health", ["Close_guard", "Part_B_tech_assigned", "Part_A_note_for_user", "Part_C_status_changed", "Part_D_internal_note", "Became_high_sp"],
         f"[Help desk health] Notification problem on ticket update IT-@{{{ID}}}",
         f"Ticket <b>IT-@{{{ID}}}</b> (@{{{t('Title')}}}) was updated to <b>@{{{V}}}</b>"
         f" (assignee @{{coalesce({t('AssignedTo/DisplayName')},'none')}}, requester @{{outputs('ReqEmail')}}), but these steps did not complete:",
@@ -1668,7 +1710,11 @@ def hd4():
         "@or(not(equals(triggerOutputs()?['body/Status/Value'],triggerOutputs()?['body/LastNotifiedStatus'])),"
         "not(equals(toLower(coalesce(triggerOutputs()?['body/AssignedTo/Email'],'')),toLower(coalesce(triggerOutputs()?['body/LastNotifiedTech'],'')))),"
         "greater(length(coalesce(triggerOutputs()?['body/NoteToUser'],'')),0),"
-        "greater(length(coalesce(triggerOutputs()?['body/InternalNotes'],'')),coalesce(triggerOutputs()?['body/LastNotifiedInternalLen'],0)))"}]
+        "greater(length(coalesce(triggerOutputs()?['body/InternalNotes'],'')),coalesce(triggerOutputs()?['body/LastNotifiedInternalLen'],0)),"
+        # Added 2026-11-29 for Became_high_sp above: a plain Priority-only edit (no Status/AssignedTo/Note/
+        # InternalNotes change alongside it) didn't satisfy any of the 4 clauses above and so never reached
+        # HD4 at all - this is what closes that gap for a raw SharePoint list edit to Priority.
+        "not(equals(coalesce(triggerOutputs()?['body/Priority/Value'],''),coalesce(triggerOutputs()?['body/LastNotifiedPriority'],''))))"}]
     return "HD4 Ticket updated", {"When_an_item_is_created_or_modified": trig}, actions
 
 # ---------- HD5 Planner task completed ----------
@@ -2104,9 +2150,6 @@ def hd8():
 def hd9():
     TB = "triggerBody()"
     data = f"{TB}?['entity']?['cardOutputs']"
-    edit_urgent_html = ("<p><b>IT-@{outputs('TicketId')} changed to High priority</b> — @{body('Get_item')?['Title']}</p>"
-                         "<p>Changed by @{coalesce(body('Get_clicker_profile')?['displayName'],outputs('Responder'))}</p>"
-                         "<p>" + link("outputs('TicketId')") + "</p>")
     actions = seq([
         ("Act", compose(f"@toLower(coalesce({data}?['act'],''))")),
         ("TicketId", compose(f"@int(coalesce({data}?['ticket'],'0'))")),
@@ -2147,19 +2190,11 @@ def hd9():
                     "Post_changes": channel_reply("@body('Get_item')?['ChannelMessageId']",
                         "<p>IT-@{outputs('TicketId')} updated by @{coalesce(body('Get_clicker_profile')?['displayName'],outputs('Responder'))}: "
                         "@{substring(outputs('Changes'),0,sub(length(outputs('Changes')),1))}</p>")})),
-                # Added 2026-11-29: a ticket wasn't High before this edit and is High after it (not already-High
-                # tickets being edited for some other reason - NewPriority may be '' here, meaning "leave as is",
-                # and that must not re-fire this every time an already-High ticket's tech/category changes).
-                # Same alert shape as HD3's Tell_IT_new_ticket (urgent Teams ping to NEW_TICKET_PING_TEAM, email
-                # to both techs cc Martin) - see that comment for the Teams "body/importance" caveat.
-                ("Became_high", {**cond(
-                    "@and(not(empty(outputs('NewPriority'))),equals(outputs('NewPriority'),'High'),"
-                    "not(equals(coalesce(body('Get_item')?['Priority']?['Value'],''),'High')))",
-                    {**team_msgs("EditUrgent_msg", edit_urgent_html, NEW_TICKET_PING_TEAM, urgent=True),
-                      "Urgent_email_edit": mail(HIGH_PRIORITY_EMAIL_TO,
-                        "URGENT — IT-@{outputs('TicketId')} changed to High priority: @{body('Get_item')?['Title']}",
-                        edit_urgent_html, cc=HIGH_PRIORITY_EMAIL_CC, importance="High")}),
-                  "runAfter": ra("Note_changes", status=("Succeeded", "Failed", "Skipped"))}),
+                # Deliberately no High-priority alert here: this PatchItem's own change to Priority triggers
+                # HD4 the same way an AssignedTo change here does, and HD4 (Became_high_sp) is the single place
+                # that detects and alerts on "Priority became High," whichever path changed it - the Edit card
+                # or a plain SharePoint list edit. Mirrors how HD4, not HD9, already owns tech-reassignment
+                # notifications regardless of what triggered the AssignedTo change above.
             ])},
             "Case_quickclose": {"case": "quickclose", "actions": seq([
                 ("QuickText", compose(f"@trim(coalesce({data}?['quick_text'],''))")),
@@ -4637,6 +4672,42 @@ def hd30():
     ])
     return "HD30 Satisfaction survey", trig, actions
 
+# ---------- HD31 High priority ping ----------
+def hd31():
+    """Repeats the urgent Teams ping (not the email - that already went out once, from HD3's Tell_IT_new_ticket
+    or HD4's Became_high_sp) on a High-priority ticket that's still unassigned: first HIGH_PING_FIRST_MIN (10)
+    minutes after HighAlertedAt, then every HIGH_PING_REPEAT_MIN (30) minutes after that, until a tech is
+    assigned - added 2026-11-29, per Martin. Runs every 10 minutes, 24/7 (an urgent ticket doesn't wait for
+    business hours), and scans every High ticket rather than filtering unassigned ones server-side - no
+    precedent elsewhere in this codebase for an OData $filter on a Person field being empty, and HD6 already
+    establishes the pattern of filtering broadly then checking `empty(coalesce(AssignedTo?['Email'],''))` per
+    item in a Foreach (Status alone isn't a safe proxy for "unassigned": HD9's Edit card can set AssignedTo
+    without ever touching Status, so a ticket can be Open and assigned at the same time).
+    Needs HighAlertedAt (stamped once, the moment a ticket becomes High - see HD3/HD4) and LastHighPing
+    (stamped here, every time a re-ping actually goes out; empty means "no re-ping sent yet"). Both are new
+    DateTime columns on the Tickets list - see the "High-priority alert" section of IT-Tech-Guide.md for the
+    exact creation settings (flow-only fields, same ShowInEditForm/ShowInNewForm=FALSE convention as
+    LastNotifiedTech/LastNotifiedStatus; see CLAUDE.md's hidden-column note for why never Hidden=TRUE)."""
+    it = lambda k: f"items('Apply_to_each')?['{k}']"
+    ID = it('ID')
+    lnk = link(ID)
+    unassigned = f"empty(coalesce({it('AssignedTo')}?['Email'],''))"
+    has_alert = f"not(empty(coalesce({it('HighAlertedAt')},'')))"
+    due = (f"if(empty(coalesce({it('LastHighPing')},'')),"
+           f"greaterOrEquals(utcNow(),addMinutes({it('HighAlertedAt')},{HIGH_PING_FIRST_MIN})),"
+           f"greaterOrEquals(utcNow(),addMinutes({it('LastHighPing')},{HIGH_PING_REPEAT_MIN})))")
+    loop = {"type": "Foreach", "foreach": "@body('Get_high_tickets')?['value']", "actions": {
+        "Ping_due": cond(f"@and({unassigned},{has_alert},{due})", {
+            **team_msgs("HighPing_msg", f"<p>IT-@{{{ID}}} is still unassigned and High priority: @{{{it('Title')}}}</p><p>{lnk}</p>", NEW_TICKET_PING_TEAM, urgent=True),
+            "Record_ping": {**sp("PatchItem", {"id": f"@{ID}", "item/Title": f"@{it('Title')}", "item/LastHighPing": "@utcNow('yyyy-MM-ddTHH:mm:ssZ')"}),
+                "runAfter": {f"Tell_HighPing_msg_{i}": ["Succeeded", "Failed", "Skipped"] for i in range(len(NEW_TICKET_PING_TEAM))}},
+        })}}
+    actions = seq([
+        ("Get_high_tickets", sp("GetItems", {"$filter": f"Priority eq 'High' and Status ne '{S_CLOSED}' and Status ne '{S_RES}'", "$top": 500})),
+        ("Apply_to_each", loop),
+    ])
+    return "HD31 High priority ping", {"Recurrence": {"type": "Recurrence", "recurrence": {"frequency": "Minute", "interval": 10}}}, actions
+
 def write_package(flows, zip_path, pkg_name):
     tmp = zip_path + "_dir"
     shutil.rmtree(tmp, ignore_errors=True)
@@ -4696,7 +4767,7 @@ def write_package(flows, zip_path, pkg_name):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    flows = [hd1(), hd2(), hd3(), hd4(), hd5(), hd6(), hd7(), hd8(), hd9(), hd11(), hd12(), hd13(), hd14(), hd15(), hd16(), hd17(), hd18(), hd19(), hd20(), hd21(), hd22(), hd23(), hd24(), hd25(), hd26(), hd27(), hd28(), hd29(), hd30()]   # HD10 retired: questions now go out as IT Support messages and replies come back via HD12
+    flows = [hd1(), hd2(), hd3(), hd4(), hd5(), hd6(), hd7(), hd8(), hd9(), hd11(), hd12(), hd13(), hd14(), hd15(), hd16(), hd17(), hd18(), hd19(), hd20(), hd21(), hd22(), hd23(), hd24(), hd25(), hd26(), hd27(), hd28(), hd29(), hd30(), hd31()]   # HD10 retired: questions now go out as IT Support messages and replies come back via HD12
     for f in flows:
         safe = f[0].split()[0]
         write_package([f], os.path.join(OUT, f"{safe}.zip"), f[0])
