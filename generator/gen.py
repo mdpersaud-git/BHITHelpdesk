@@ -55,6 +55,11 @@ TECH2 = "jelkadi@branthaven.com"     # Joseph El-Kadi, first-line support
 UNASSIGNED_PING_TEAM = [ME, TECH2]   # 5-hour unassigned-ticket ping: Martin + first-line support only
 NEW_TICKET_PING_TEAM = [ME, TECH2]   # 1:1 Teams message the moment a ticket is created (HD3)
 TECHS = [(ME, "Martin Persaud"), (TECH1, "Talal Siddiqui"), (TECH2, "Joseph El-Kadi")]   # "Edit ticket" card choices
+# High-priority alert (added 2026-11-29): fires on a ticket created as High (HD3) or edited to High via the
+# Teams "Edit ticket" card (HD9's Case_edit). Email goes wider than the Teams ping - both techs, not just
+# first-line support - since this is urgent enough that whoever's free should be able to jump on it.
+HIGH_PRIORITY_EMAIL_TO = f"{TECH1};{TECH2}"   # Talal, Joseph
+HIGH_PRIORITY_EMAIL_CC = ME                   # Martin, cc'd rather than To - he gets the Teams ping directly
 PRIORITIES = ["High", "Medium", "Low"]
 CATEGORIES = ["Access Request", "Application", "Bookings", "BuilderGo/OnLocation Warranty", "Email", "Horizon", "InFormXL",
               "Landline", "Laptop / Desktop", "Mobile (iPad / Cell)", "Mouse / Keyboard / Monitor", "New User Setup", "NewStar",
@@ -210,9 +215,17 @@ LOGO_URL = "https://www.branthaven.com/wp-content/uploads/2026/08/cropped-croppe
 EMAIL_FOOTER = ('<div style="margin-top:24px"><img src="' + LOGO_URL + '" width="80" height="80" alt="Branthaven" '
                 'style="display:block;border:0;width:80px;height:80px"></div>')
 
-def mail(to, subject, body, after=None, attachments=None):
+def mail(to, subject, body, after=None, attachments=None, cc=None, importance=None):
+    # cc/importance added 2026-11-29 for the High-priority ticket alert (HD3/HD9). "emailMessage/Cc" is the
+    # casing used for every other field here (PascalCase after the slash, matching MailboxAddress/Attachments/
+    # Importance) but hasn't been exercised by any flow before this - confirm it lands as a real Cc recipient
+    # (not silently dropped as an unrecognized parameter) on the first live send, per CLAUDE.md's "verify,
+    # don't trust the note" rule.
     p = {"emailMessage/MailboxAddress": MBX, "emailMessage/To": to,
-         "emailMessage/Subject": subject, "emailMessage/Body": body + EMAIL_FOOTER, "emailMessage/Importance": "Normal"}
+         "emailMessage/Subject": subject, "emailMessage/Body": body + EMAIL_FOOTER,
+         "emailMessage/Importance": importance or "Normal"}
+    if cc:
+        p["emailMessage/Cc"] = cc
     if attachments:
         p["emailMessage/Attachments"] = attachments
     return op("shared_office365", "SharedMailboxSendEmailV2", p, after)
@@ -239,13 +252,13 @@ def not_support_identity(email_expr):
     Confirm_in_Teams_if_internal, HD27/HD29's clicker_ok); this is the AssignedTo-side equivalent."""
     return f"and(not(equals(toLower({email_expr}),'{SUPPORT.lower()}')),not(equals(toLower({email_expr}),'{SUPPORT_RESOLVED_EMAIL}')))"
 
-def scope_msg(prefix, to, html):
-    return {"type": "Scope", "runAfter": {}, "actions": support_msg(prefix, to, html)}
-def team_msgs(prefix, html, team):
+def scope_msg(prefix, to, html, urgent=False):
+    return {"type": "Scope", "runAfter": {}, "actions": support_msg(prefix, to, html, urgent=urgent)}
+def team_msgs(prefix, html, team, urgent=False):
     """1:1-message each person in `team` in parallel. Returns {name: action} for a branch.
     The outer Scope name must differ from the inner message-action name (support_msg names
     its post action literally `prefix`), or Logic Apps rejects the flow for duplicate names."""
-    return {f"Tell_{prefix}_{i}": scope_msg(f"{prefix}_{i}", who, html) for i, who in enumerate(team)}
+    return {f"Tell_{prefix}_{i}": scope_msg(f"{prefix}_{i}", who, html, urgent=urgent) for i, who in enumerate(team)}
 
 def give_techs_contribute(list_guid, id_expr, prefix):
     """Grant Contribute (roledefid=1073741827 - add/edit/delete items, no site settings/layout access) on one
@@ -438,14 +451,19 @@ def self_check(prefix, scoped, subject, intro, ticket_ref, extra=None, after=Non
         ]))),
     ])
 
-def support_msg(prefix, to, html):
+def support_msg(prefix, to, html, urgent=False):
     """Message a requester 1:1 from the IT Support account (connection shared_teams_1).
-    Returns {name: action} for a branch, or use .items() in a seq list."""
+    Returns {name: action} for a branch, or use .items() in a seq list. urgent=True sets the
+    Teams message's Importance to Urgent (red banner, repeat notification every 2 min for 20 min) -
+    added 2026-11-29 for the High-priority ticket alert; unverified until the next live/import test,
+    per CLAUDE.md's "verify, don't trust the note" rule - see docs/IT-Tech-Guide.md."""
+    msg_params = {"poster": "User", "location": "Group chat",
+                  "body/recipient": f"@body('{prefix}_open_chat')?['id']", "body/messageBody": html}
+    if urgent:
+        msg_params["body/importance"] = "urgent"
     return seq([
         (f"{prefix}_open_chat", op("shared_teams_1", "CreateChat", {"item/members": to})),
-        (prefix, op("shared_teams_1", "PostMessageToConversation",
-            {"poster": "User", "location": "Group chat",
-             "body/recipient": f"@body('{prefix}_open_chat')?['id']", "body/messageBody": html})),
+        (prefix, op("shared_teams_1", "PostMessageToConversation", msg_params)),
     ])
 
 NEWISSUE_URL = "https://forms.office.com/Pages/ResponsePage.aspx?id=" + FORM1
@@ -1238,8 +1256,15 @@ def hd3():
                 f"<p>From: @{{outputs('ReqEmail')}} &nbsp;·&nbsp; Priority: @{{coalesce({t('Priority/Value')},'Medium')}}"
                 f" &nbsp;·&nbsp; Category: @{{coalesce({t('Category/Value')},'')}}</p>"
                 f"<p>{link(ID)}</p>")
+    # High-priority tickets (added 2026-11-29): the 1:1 Teams ping above is marked Urgent (urgent=True), and
+    # an email goes to both techs (not just first-line support - HIGH_PRIORITY_EMAIL_TO), cc'ing Martin, with
+    # "URGENT" called out in the subject so it's unmissable in an inbox even without an Importance icon.
+    high_priority_actions = team_msgs("NewTicket_msg", new_ping, NEW_TICKET_PING_TEAM, urgent=True)
+    high_priority_actions["Urgent_email"] = mail(
+        HIGH_PRIORITY_EMAIL_TO, f"URGENT — New High priority ticket IT-@{{{ID}}}: @{{{t('Title')}}}",
+        new_ping, cc=HIGH_PRIORITY_EMAIL_CC, importance="High")
     actions["Tell_IT_new_ticket"] = cond(f"@equals(coalesce({t('Priority/Value')},'Medium'),'High')",
-        team_msgs("NewTicket_msg", new_ping, NEW_TICKET_PING_TEAM), after=ra("Update_item", status=ANY3))
+        high_priority_actions, after=ra("Update_item", status=ANY3))
     # Monitoring: did the requester confirmation, Planner task, channel post and tech ping all go out?
     no_channel = ("if(empty(body('Post_to_Help_Desk_channel')?['id']),"
                   "createArray(json('{\"name\":\"Post_to_Help_Desk_channel\",\"status\":\"Failed\"}')),json('[]'))")
@@ -2079,6 +2104,9 @@ def hd8():
 def hd9():
     TB = "triggerBody()"
     data = f"{TB}?['entity']?['cardOutputs']"
+    edit_urgent_html = ("<p><b>IT-@{outputs('TicketId')} changed to High priority</b> — @{body('Get_item')?['Title']}</p>"
+                         "<p>Changed by @{coalesce(body('Get_clicker_profile')?['displayName'],outputs('Responder'))}</p>"
+                         "<p>" + link("outputs('TicketId')") + "</p>")
     actions = seq([
         ("Act", compose(f"@toLower(coalesce({data}?['act'],''))")),
         ("TicketId", compose(f"@int(coalesce({data}?['ticket'],'0'))")),
@@ -2119,6 +2147,19 @@ def hd9():
                     "Post_changes": channel_reply("@body('Get_item')?['ChannelMessageId']",
                         "<p>IT-@{outputs('TicketId')} updated by @{coalesce(body('Get_clicker_profile')?['displayName'],outputs('Responder'))}: "
                         "@{substring(outputs('Changes'),0,sub(length(outputs('Changes')),1))}</p>")})),
+                # Added 2026-11-29: a ticket wasn't High before this edit and is High after it (not already-High
+                # tickets being edited for some other reason - NewPriority may be '' here, meaning "leave as is",
+                # and that must not re-fire this every time an already-High ticket's tech/category changes).
+                # Same alert shape as HD3's Tell_IT_new_ticket (urgent Teams ping to NEW_TICKET_PING_TEAM, email
+                # to both techs cc Martin) - see that comment for the Teams "body/importance" caveat.
+                ("Became_high", {**cond(
+                    "@and(not(empty(outputs('NewPriority'))),equals(outputs('NewPriority'),'High'),"
+                    "not(equals(coalesce(body('Get_item')?['Priority']?['Value'],''),'High')))",
+                    {**team_msgs("EditUrgent_msg", edit_urgent_html, NEW_TICKET_PING_TEAM, urgent=True),
+                      "Urgent_email_edit": mail(HIGH_PRIORITY_EMAIL_TO,
+                        "URGENT — IT-@{outputs('TicketId')} changed to High priority: @{body('Get_item')?['Title']}",
+                        edit_urgent_html, cc=HIGH_PRIORITY_EMAIL_CC, importance="High")}),
+                  "runAfter": ra("Note_changes", status=("Succeeded", "Failed", "Skipped"))}),
             ])},
             "Case_quickclose": {"case": "quickclose", "actions": seq([
                 ("QuickText", compose(f"@trim(coalesce({data}?['quick_text'],''))")),
