@@ -474,7 +474,7 @@ def support_msg(prefix, to, html, urgent=False):
     only way left to make the ping visually stand out; the actual escalation now rides entirely on
     HD31's repeating re-ping and the "URGENT —" email subject, not on any Teams-native flag."""
     if urgent:
-        html = ('<p style="color:#c00;font-weight:bold;font-size:14px">&#128680; URGENT</p>' + html)
+        html = ('<p style="color:#c00;font-weight:bold;font-size:14px">URGENT</p>' + html)
     msg_params = {"poster": "User", "location": "Group chat",
                   "body/recipient": f"@body('{prefix}_open_chat')?['id']", "body/messageBody": html}
     return seq([
