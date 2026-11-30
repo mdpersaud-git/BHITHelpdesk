@@ -2869,7 +2869,13 @@ EXPECTED_FLOWS = ["HD1 Email intake", "HD2 Form intake", "HD3 Ticket created", "
                   "HD5 Planner task completed", "HD6 Hourly clock", "HD7 My open tickets", "HD8 Daily report",
                   "HD9 Card actions", "HD11 Tech thread replies", "HD12 Requester replies in Teams",
                   "HD15 Dashboard stats", "HD16 Health check v2", "HD18 Quick close (SharePoint)",
-                  "HD23 Monthly report"]
+                  "HD23 Monthly report",
+                  # Added 2026-11-30: HD31 (repeating High-priority ping) runs unattended every 10 min, so a silent
+                  # off/missing/duplicate state would mean unassigned urgent tickets stop being re-pinged with no
+                  # warning. Safe to append here - unlike EXPECTED_PROJECT_FLOWS, this list is rolled up into the
+                  # single aggregate "Flows" card (Slot2/Share2/Slot16) and never gets a Slot/Share triple per entry,
+                  # so no dashboard-row slot (and nothing in dashboard/health-view.json) changes.
+                  "HD31 High priority ping"]
 # IT Projects flows, checked separately from EXPECTED_FLOWS above - they get their own dashboard health bucket
 # (DASH_PROJHEALTH, "IT Project Systems") rather than folding into the aggregate "Flows" card/count.
 # Widened 2026-10-31 (best-practice review finding "HD24-27 not wired into the dashboard health check") - until
