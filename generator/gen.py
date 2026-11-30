@@ -1537,12 +1537,17 @@ def hd4():
         ("Needs_resolution_HD4", compose(f"@and(equals({V},'{S_CLOSED}'),empty(coalesce({t('Resolution')},'')))")),
         ("Fallback_status", compose(f"@coalesce({t('LastNotifiedStatus')},'{S_OPEN}')")),
     ])
+    _editor = f"coalesce({t('Editor/Email')},'{ME}')"
     close_guard["Revert_bad_close"] = {**cond("@outputs('Needs_resolution_HD4')", seq([
         ("Patch_revert_status", sp("PatchItem", {
             "id": f"@{ID}", "item/Title": f"@{t('Title')}",
             "item/Status/Value": "@outputs('Fallback_status')"})),
         ("Set_varStatus_reverted", {"type": "SetVariable", "inputs": {"name": "varStatus", "value": "@outputs('Fallback_status')"}}),
-        ("Tell_editor_resolution_needed", scope_msg("Revert_msg", f"@{{coalesce({t('Editor/Email')},'{ME}')}}",
+        # Editor can be the IT_Support account itself (a flow's own PatchItem, or Martin editing while signed in
+        # as IT_Support): CreateChat from shared_teams_1 (= IT_Support) to itself 400s, which failed this step
+        # live on 2026-11-29 (the revert worked, only the notice didn't). Send it to Martin in that case.
+        ("Tell_editor_resolution_needed", scope_msg("Revert_msg",
+            "@{if(" + not_support_identity(_editor) + "," + _editor + ",'" + ME + "')}",
             f"<p>IT-@{{{ID}}} was set to Closed without a resolution, so it was put back to <b>@{{outputs('Fallback_status')}}</b>. "
             f"Add a resolution and set it to Closed again — use the ticket's <b>Update status</b> card in Teams, or fill in the Resolution field before closing.</p><p>{lnk}</p>")),
     ])), "runAfter": ra("Fallback_status")}
