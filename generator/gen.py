@@ -1996,6 +1996,12 @@ def rpt_th(t, w=""):
 def rpt_td(expr, extra=""):
     return f"'<td style=\"padding:8px 14px;border-top:1px solid #f1f1f1;font-size:13px;color:{RPT_TEXT};{extra}\">',{expr},'</td>'"
 
+def rpt_ticket_td():
+    """Ticket-number cell for HD8's lists: "IT-n" as a link to that ticket (LIST_URL = the tech view, same
+    target as every "View ticket" link in the tech emails). Added 2026-12-07 per Martin - the report is read by
+    Martin, Talal and Joseph, all techs with access. Kept bold/indigo/no underline so it looks as before."""
+    return rpt_td("concat('<a href=\"" + LIST_URL + "',item()?['ID'],'\" style=\"color:#4338ca;font-weight:700;text-decoration:none\">IT-',item()?['ID'],'</a>')")
+
 def rpt_rowx(*cells):
     return "@concat('<tr>'," + ",".join(cells) + ",'</tr>')"
 
@@ -2131,7 +2137,7 @@ def hd8():
          ("Convert_file", op("shared_onedriveforbusiness", "ConvertFile", {"id": "@body('Create_file_OneDrive')?['Id']", "type": "PDF"})),
          ("Create_file_Reports", op("shared_sharepointonline", "CreateFile", {
              "dataset": SITE, "folderPath": "/Reports", "name": fname + ".pdf", "body": "@body('Convert_file')"})),
-         ("Email_me_the_report", {**mail(f"{ME};{TECH2}", "IT Support Help Desk Report - @{" + nowET('MMMM d, yyyy') + "}", "@{outputs('ReportHtml')}"),
+         ("Email_me_the_report", {**mail(f"{ME};{TECH1};{TECH2}", "IT Support Help Desk Report - @{" + nowET('MMMM d, yyyy') + "}", "@{outputs('ReportHtml')}"),
              "runAfter": ra("Create_file_Reports", status=("Succeeded", "Failed"))}),
          # Archive cleanup: the body already carries everything the PDF attachment used to duplicate, so the
          # PDF is kept only as a searchable /Reports archive, not re-attached to the email. Daily archives
@@ -2148,13 +2154,13 @@ def hd8():
     def setsel(name, expr):
         actions[name]["inputs"]["select"] = expr
     setsel("Select_overdue", rpt_rowx(
-        rpt_td("concat('IT-',item()?['ID'])", "font-weight:700;color:#4338ca;"), rpt_td(rpt_esc(REQ)), rpt_td(rpt_esc("coalesce(item()?['Title'],'')")),
+        rpt_ticket_td(), rpt_td(rpt_esc(REQ)), rpt_td(rpt_esc("coalesce(item()?['Title'],'')")),
         rpt_td(LASTTECH), rpt_td(f"div(int(coalesce(item()?['SLAHours'],0)),{DAY_H})", "font-weight:700;color:#dc2626;")))
     setsel("Select_unassigned", rpt_rowx(
-        rpt_td("concat('IT-',item()?['ID'])", "font-weight:700;color:#4338ca;"), rpt_td(rpt_esc(REQ)), rpt_td(rpt_esc("coalesce(item()?['Title'],'')")),
+        rpt_ticket_td(), rpt_td(rpt_esc(REQ)), rpt_td(rpt_esc("coalesce(item()?['Title'],'')")),
         rpt_td("string(item()?['SLAHours'])", "font-weight:700;color:#d97706;")))
     setsel("Select_waiting", rpt_rowx(
-        rpt_td("concat('IT-',item()?['ID'])", "font-weight:700;color:#4338ca;"), rpt_td(rpt_esc(REQ)), rpt_td(rpt_esc("coalesce(item()?['Title'],'')")),
+        rpt_ticket_td(), rpt_td(rpt_esc(REQ)), rpt_td(rpt_esc("coalesce(item()?['Title'],'')")),
         rpt_td("coalesce(item()?['Status']?['Value'],'')"), rpt_td(LASTTECH), rpt_td(f"div(int(coalesce(item()?['WaitingHours'],0)),{DAY_H})")))
     for nm in ("overdue", "unassigned", "waiting"):
         actions["Table_" + nm]["type"] = "Compose"
