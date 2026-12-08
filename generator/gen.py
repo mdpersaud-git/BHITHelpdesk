@@ -2085,11 +2085,11 @@ def hd8():
         "<tr><td style=\"padding:12px 2px 0 2px;font-size:12px;color:#64748b\">Tip: click a ticket number (IT-n) in the lists below to open that ticket.</td></tr>"
         "<tr><td>"
         + rpt_card("Overdue", "#dc2626", "#fee2e2", "#b91c1c", n_over,
-               rpt_listbody("Filter_overdue", rpt_th("Ticket", " width=\"60\"") + rpt_th("Requester") + rpt_th("Summary") + rpt_th("Assigned / last touched by") + rpt_th("Days open", " width=\"60\""), "Table_overdue", "Nothing overdue"))
+               rpt_listbody("Filter_overdue", rpt_th("Ticket (click to open)", " width=\"95\"") + rpt_th("Requester") + rpt_th("Summary") + rpt_th("Assigned / last touched by") + rpt_th("Days open", " width=\"60\""), "Table_overdue", "Nothing overdue"))
         + rpt_card("Unassigned", "#d97706", "#fef3c7", "#92400e", n_un,
-               rpt_listbody("Filter_unassigned", rpt_th("Ticket", " width=\"60\"") + rpt_th("Requester") + rpt_th("Summary") + rpt_th("Hours", " width=\"50\""), "Table_unassigned", "Nothing unassigned"))
+               rpt_listbody("Filter_unassigned", rpt_th("Ticket (click to open)", " width=\"95\"") + rpt_th("Requester") + rpt_th("Summary") + rpt_th("Hours", " width=\"50\""), "Table_unassigned", "Nothing unassigned"))
         + rpt_card("Waiting on users", "#7c3aed", "#ede9fe", "#5b21b6", "@{length(body('Filter_waiting'))}",
-               rpt_listbody("Filter_waiting", rpt_th("Ticket", " width=\"60\"") + rpt_th("Requester") + rpt_th("Summary") + rpt_th("Status") + rpt_th("Assigned / last touched by") + rpt_th("Days waiting", " width=\"70\""), "Table_waiting", "Nobody is waiting"))
+               rpt_listbody("Filter_waiting", rpt_th("Ticket (click to open)", " width=\"95\"") + rpt_th("Requester") + rpt_th("Summary") + rpt_th("Status") + rpt_th("Assigned / last touched by") + rpt_th("Days waiting", " width=\"70\""), "Table_waiting", "Nobody is waiting"))
         + rpt_card("Open IT tickets by assignee", "#4338ca", "#eef0fd", "#4338ca", "@{length(body('OpenNow')?['value'])}",
                "<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\"><tr>" + rpt_th("IT Support") + rpt_th("Workload", " width=\"220\"") + rpt_th("Open", " width=\"45\"") + rpt_th("Overdue", " width=\"55\"") + "</tr>@{join(body('Table_by_tech'),'')}</table>")
         + rpt_card("Today's tickets by category", "#0d9488", "#ccfbf1", "#0f766e", "@{length(body('Opened')?['value'])}",
