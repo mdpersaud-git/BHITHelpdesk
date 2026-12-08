@@ -2000,7 +2000,7 @@ def rpt_ticket_td():
     """Ticket-number cell for HD8's lists: "IT-n" as a link to that ticket (LIST_URL = the tech view, same
     target as every "View ticket" link in the tech emails). Added 2026-12-07 per Martin - the report is read by
     Martin, Talal and Joseph, all techs with access. Kept bold/indigo/no underline so it looks as before."""
-    return rpt_td("concat('<a href=\"" + LIST_URL + "',item()?['ID'],'\" style=\"color:#4338ca;font-weight:700;text-decoration:none\">IT-',item()?['ID'],'</a>')")
+    return rpt_td("concat('<a href=\"" + LIST_URL + "',item()?['ID'],'\" style=\"color:#4338ca;font-weight:700;text-decoration:underline\">IT-',item()?['ID'],'</a>')")
 
 def rpt_rowx(*cells):
     return "@concat('<tr>'," + ",".join(cells) + ",'</tr>')"
@@ -2082,6 +2082,7 @@ def hd8():
         "<tr>" + tiles_row1 + "</tr>"
         "<tr>" + tiles_row2 + "</tr>"
         "</table></td></tr>"
+        "<tr><td style=\"padding:12px 2px 0 2px;font-size:12px;color:#64748b\">Tip: click a ticket number (IT-n) in the lists below to open that ticket.</td></tr>"
         "<tr><td>"
         + rpt_card("Overdue", "#dc2626", "#fee2e2", "#b91c1c", n_over,
                rpt_listbody("Filter_overdue", rpt_th("Ticket", " width=\"60\"") + rpt_th("Requester") + rpt_th("Summary") + rpt_th("Assigned / last touched by") + rpt_th("Days open", " width=\"60\""), "Table_overdue", "Nothing overdue"))
